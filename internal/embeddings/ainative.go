@@ -13,8 +13,18 @@ import (
 )
 
 const (
-	// DefaultEmbeddingsEndpoint is the default AINative platform embeddings API endpoint
-	DefaultEmbeddingsEndpoint = "https://api.ainative.io/api/v1/embeddings"
+	// DefaultEmbeddingsEndpoint is the default AINative platform embeddings API endpoint.
+	//
+	// The host was api.ainative.io, which has never resolved (NXDOMAIN). This
+	// value is used whenever Config.Endpoint is empty, and this client is the
+	// only embeddings path, so every caller that did not override the endpoint
+	// failed with a bare DNS error after exhausting the retry budget.
+	//
+	// The /api/v1/embeddings path is correct and verified live against a control
+	// (POST returns 422 — the route ran and rejected the body — versus 404/404
+	// for a nonsense sibling), and it is present in the published OpenAPI
+	// schema as "Create Embeddings Openai".
+	DefaultEmbeddingsEndpoint = "https://api.ainative.studio/api/v1/embeddings"
 
 	// DefaultTimeout for embeddings requests
 	DefaultTimeout = 30 * time.Second
@@ -26,38 +36,91 @@ const (
 // AINativeEmbeddingsClient provides access to AINative platform embeddings API
 // This is the ONLY way to get embeddings - we do NOT use OpenAI embeddings endpoints
 type AINativeEmbeddingsClient struct {
-	apiKey      string
-	endpoint    string
-	httpClient  *http.Client
-	logger      logger.LoggerInterface
-	maxRetries  int
-	retryDelay  time.Duration
+	apiKey     string
+	endpoint   string
+	httpClient *http.Client
+	logger     logger.LoggerInterface
+	maxRetries int
+	retryDelay time.Duration
 }
 
 // Config contains configuration for the AINative embeddings client
 type Config struct {
-	APIKey     string                  // Required: AINative API key
-	Endpoint   string                  // Optional: Custom endpoint (defaults to DefaultEmbeddingsEndpoint)
-	HTTPClient *http.Client            // Optional: Custom HTTP client
-	Logger     logger.LoggerInterface  // Optional: Logger for debugging
-	MaxRetries int                     // Optional: Max retry attempts (default: 3)
-	RetryDelay time.Duration           // Optional: Delay between retries (default: 1s)
+	APIKey     string                 // Required: AINative API key
+	Endpoint   string                 // Optional: Custom endpoint (defaults to DefaultEmbeddingsEndpoint)
+	HTTPClient *http.Client           // Optional: Custom HTTP client
+	Logger     logger.LoggerInterface // Optional: Logger for debugging
+	MaxRetries int                    // Optional: Max retry attempts (default: 3)
+	RetryDelay time.Duration          // Optional: Delay between retries (default: 1s)
 }
 
-// EmbeddingRequest represents a request to the embeddings API
+// embeddingRequest represents a request to the embeddings API.
+//
+// The endpoint is OpenAI-compatible and requires "input" — it previously sent
+// "texts"/"model"/"normalize", which the route rejected outright:
+//
+//	422 {"detail":[{"type":"missing","loc":["body","input"],
+//	     "msg":"Field required"}],"error_code":"VALIDATION_ERROR"}
+//
+// "input" accepts a string or an array of strings; an array is used so batch
+// calls keep their indices aligned with the response. There is no "normalize"
+// parameter on this route, so that flag was dropped rather than renamed —
+// claiming to normalize while the server ignores the request would be worse
+// than not offering it.
 type embeddingRequest struct {
-	Texts     []string `json:"texts"`      // Texts to embed
-	Model     string   `json:"model"`      // Embedding model to use
-	Normalize bool     `json:"normalize"`  // Whether to normalize vectors
+	Input []string `json:"input"`           // Texts to embed (OpenAI-compatible)
+	Model string   `json:"model,omitempty"` // Optional embedding model
 }
 
-// EmbeddingResponse represents a response from the embeddings API
+// embeddingResponse represents a response from the embeddings API.
+//
+// The response is OpenAI-shaped and has no top-level "embeddings" key:
+//
+//	{"object":"list","model":"bge-m3",
+//	 "data":[{"object":"embedding","index":0,"embedding":[...]}],
+//	 "usage":{"prompt_tokens":2,"total_tokens":2}}
+//
+// Reading "embeddings" therefore unmarshalled to a nil slice and returned it
+// with a nil error — callers got zero vectors and no signal that anything had
+// failed, which downstream reads as "nothing relevant found" rather than as a
+// bug.
 type embeddingResponse struct {
-	Embeddings [][]float32 `json:"embeddings"` // Vector embeddings
-	Model      string      `json:"model"`      // Model used
-	Usage      struct {
-		TotalTokens int `json:"total_tokens"`
+	Object string `json:"object"`
+	Model  string `json:"model"` // Model used
+	Data   []struct {
+		Object    string    `json:"object"`
+		Index     int       `json:"index"`
+		Embedding []float32 `json:"embedding"`
+	} `json:"data"`
+	Usage struct {
+		PromptTokens int `json:"prompt_tokens"`
+		TotalTokens  int `json:"total_tokens"`
 	} `json:"usage"`
+}
+
+// vectors returns the embeddings ordered by their declared index.
+//
+// The API documents an "index" field per entry, so array position is not
+// treated as authoritative. Entries with an out-of-range or duplicate index
+// fall back to append order rather than being silently dropped.
+func (r *embeddingResponse) vectors() [][]float32 {
+	out := make([][]float32, len(r.Data))
+	var overflow [][]float32
+	for _, item := range r.Data {
+		if item.Index >= 0 && item.Index < len(out) && out[item.Index] == nil {
+			out[item.Index] = item.Embedding
+			continue
+		}
+		overflow = append(overflow, item.Embedding)
+	}
+	// Fill any gaps left by bad indices, preserving the order they arrived in.
+	for i := range out {
+		if out[i] == nil && len(overflow) > 0 {
+			out[i] = overflow[0]
+			overflow = overflow[1:]
+		}
+	}
+	return append(out, overflow...)
 }
 
 // EmbeddingError represents an error from the embeddings API
@@ -125,15 +188,20 @@ func (c *AINativeEmbeddingsClient) Embed(ctx context.Context, texts []string, mo
 		return nil, fmt.Errorf("batch size exceeds maximum of %d", MaxBatchSize)
 	}
 
-	if model == "" {
-		model = "default" // AINative platform will use default embedding model
-	}
+	// An empty model is left empty and omitted from the payload so the server
+	// chooses (currently bge-m3). It used to be rewritten to the literal
+	// "default", which is not a real model name — the API rejects it exactly as
+	// it rejects a nonsense value:
+	//
+	//   {"detail":"Unknown embedding model 'default'. Known models: [...]"}
+	//
+	// So the fallback meant to make the model optional in fact guaranteed a
+	// failure whenever the caller omitted one.
 
 	// Build request
 	reqBody := embeddingRequest{
-		Texts:     texts,
-		Model:     model,
-		Normalize: true, // Always normalize for cosine similarity
+		Input: texts,
+		Model: model,
 	}
 
 	jsonBody, err := json.Marshal(reqBody)
@@ -213,7 +281,7 @@ func (c *AINativeEmbeddingsClient) doRequest(ctx context.Context, jsonBody []byt
 	}
 
 	return &EmbeddingResult{
-		Embeddings:  apiResp.Embeddings,
+		Embeddings:  apiResp.vectors(),
 		Model:       apiResp.Model,
 		TotalTokens: apiResp.Usage.TotalTokens,
 	}, nil
