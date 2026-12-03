@@ -37,7 +37,7 @@ func basicEmbeddingsExample() {
 
 	// Generate embedding for a single text
 	ctx := context.Background()
-	result, err := client.Embed(ctx, []string{"Hello, world!"}, "default")
+	result, err := client.Embed(ctx, []string{"Hello, world!"}, "")
 	if err != nil {
 		log.Fatalf("Embedding failed: %v", err)
 	}
@@ -69,7 +69,7 @@ func batchEmbeddingsExample() {
 	}
 
 	ctx := context.Background()
-	result, err := client.Embed(ctx, texts, "default")
+	result, err := client.Embed(ctx, texts, "")
 	if err != nil {
 		log.Fatalf("Batch embedding failed: %v", err)
 	}
@@ -113,14 +113,14 @@ func similaritySearchExample() {
 
 	// Embed all documents
 	fmt.Println("Embedding documents...")
-	docResult, err := client.Embed(ctx, documents, "default")
+	docResult, err := client.Embed(ctx, documents, "")
 	if err != nil {
 		log.Fatalf("Document embedding failed: %v", err)
 	}
 
 	// Embed query
 	fmt.Println("Embedding query...")
-	queryResult, err := client.Embed(ctx, []string{query}, "default")
+	queryResult, err := client.Embed(ctx, []string{query}, "")
 	if err != nil {
 		log.Fatalf("Query embedding failed: %v", err)
 	}
@@ -192,7 +192,7 @@ func embeddingsErrorHandlingExample() {
 	ctx := context.Background()
 
 	// Example 1: Empty texts
-	_, err = client.Embed(ctx, []string{}, "default")
+	_, err = client.Embed(ctx, []string{}, "")
 	if err != nil {
 		fmt.Printf("Empty texts error: %v\n", err)
 	}
@@ -202,13 +202,13 @@ func embeddingsErrorHandlingExample() {
 	for i := range manyTexts {
 		manyTexts[i] = fmt.Sprintf("Text %d", i)
 	}
-	_, err = client.Embed(ctx, manyTexts, "default")
+	_, err = client.Embed(ctx, manyTexts, "")
 	if err != nil {
 		fmt.Printf("Batch size error: %v\n", err)
 	}
 
 	// Example 3: Check error types
-	_, err = client.Embed(ctx, []string{"test"}, "default")
+	_, err = client.Embed(ctx, []string{"test"}, "")
 	if err != nil {
 		if apiErr, ok := err.(*embeddings.EmbeddingAPIError); ok {
 			if apiErr.IsAuthenticationError() {

@@ -74,13 +74,17 @@ func TestAINativeEmbeddingsClient_Embed(t *testing.T) {
 			name:  "successful embedding",
 			texts: []string{"Hello world", "Test text"},
 			model: "text-embedding-ada-002",
+			// Mirrors the live envelope: an OpenAI-style "data" array of
+			// {object,index,embedding}, with no top-level "embeddings" key.
 			mockResponse: `{
-				"embeddings": [
-					[0.1, 0.2, 0.3],
-					[0.4, 0.5, 0.6]
-				],
+				"object": "list",
 				"model": "text-embedding-ada-002",
+				"data": [
+					{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]},
+					{"object": "embedding", "index": 1, "embedding": [0.4, 0.5, 0.6]}
+				],
 				"usage": {
+					"prompt_tokens": 10,
 					"total_tokens": 10
 				}
 			}`,
@@ -99,11 +103,15 @@ func TestAINativeEmbeddingsClient_Embed(t *testing.T) {
 		{
 			name:  "single text embedding",
 			texts: []string{"Single text"},
-			model: "default",
+			// An empty model is omitted from the payload so the server picks.
+			// "default" is not a valid model name on this API — it is rejected
+			// exactly like a nonsense value.
+			model: "",
 			mockResponse: `{
-				"embeddings": [[0.1, 0.2, 0.3, 0.4, 0.5]],
-				"model": "default",
-				"usage": {"total_tokens": 5}
+				"object": "list",
+				"model": "bge-m3",
+				"data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3, 0.4, 0.5]}],
+				"usage": {"prompt_tokens": 5, "total_tokens": 5}
 			}`,
 			mockStatusCode: http.StatusOK,
 			expectError:    false,
@@ -115,21 +123,21 @@ func TestAINativeEmbeddingsClient_Embed(t *testing.T) {
 		{
 			name:          "empty texts",
 			texts:         []string{},
-			model:         "default",
+			model:         "bge-m3",
 			expectError:   true,
 			errorContains: "at least one text is required",
 		},
 		{
 			name:          "batch size too large",
 			texts:         make([]string, MaxBatchSize+1),
-			model:         "default",
+			model:         "bge-m3",
 			expectError:   true,
 			errorContains: "batch size exceeds maximum",
 		},
 		{
 			name:  "authentication error",
 			texts: []string{"test"},
-			model: "default",
+			model: "bge-m3",
 			mockResponse: `{
 				"error": {
 					"message": "Invalid API key",
@@ -144,7 +152,7 @@ func TestAINativeEmbeddingsClient_Embed(t *testing.T) {
 		{
 			name:  "rate limit error",
 			texts: []string{"test"},
-			model: "default",
+			model: "bge-m3",
 			mockResponse: `{
 				"error": {
 					"message": "Rate limit exceeded",
@@ -159,7 +167,7 @@ func TestAINativeEmbeddingsClient_Embed(t *testing.T) {
 		{
 			name:  "quota exceeded error",
 			texts: []string{"test"},
-			model: "default",
+			model: "bge-m3",
 			mockResponse: `{
 				"error": {
 					"message": "Quota exceeded",
@@ -182,11 +190,14 @@ func TestAINativeEmbeddingsClient_Embed(t *testing.T) {
 				assert.True(t, len(r.Header.Get("Authorization")) > 0)
 				assert.Contains(t, r.Header.Get("Authorization"), "Bearer")
 
-				// Verify request body
+				// Verify request body. The route is OpenAI-compatible and
+				// requires "input"; it has no "normalize" parameter, so that
+				// assertion was replaced rather than renamed.
 				var reqBody embeddingRequest
 				err := json.NewDecoder(r.Body).Decode(&reqBody)
-				if err == nil {
-					assert.True(t, reqBody.Normalize) // Should always normalize
+				if err == nil && len(tt.texts) > 0 {
+					assert.Equal(t, tt.texts, reqBody.Input, "texts must be sent as the OpenAI-compatible input field")
+					assert.NotEqual(t, "default", reqBody.Model, `"default" is not a valid model on this API`)
 				}
 
 				w.WriteHeader(tt.mockStatusCode)
@@ -235,8 +246,9 @@ func TestAINativeEmbeddingsClient_Retry(t *testing.T) {
 
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{
-			"embeddings": [[0.1, 0.2, 0.3]],
-			"model": "default",
+			"object": "list",
+			"model": "bge-m3",
+			"data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
 			"usage": {"total_tokens": 5}
 		}`))
 	}))
@@ -251,7 +263,7 @@ func TestAINativeEmbeddingsClient_Retry(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	result, err := client.Embed(ctx, []string{"test"}, "default")
+	result, err := client.Embed(ctx, []string{"test"}, "bge-m3")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -278,7 +290,7 @@ func TestAINativeEmbeddingsClient_NoRetryOnClientError(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	_, err = client.Embed(ctx, []string{"test"}, "default")
+	_, err = client.Embed(ctx, []string{"test"}, "bge-m3")
 
 	require.Error(t, err)
 	assert.Equal(t, 1, attempts) // Should NOT have retried
@@ -289,7 +301,7 @@ func TestAINativeEmbeddingsClient_ContextCancellation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"embeddings": [[0.1]], "model": "default", "usage": {"total_tokens": 1}}`))
+		w.Write([]byte(`{"object":"list","model":"bge-m3","data":[{"object":"embedding","index":0,"embedding":[0.1]}],"usage":{"total_tokens":1}}`))
 	}))
 	defer server.Close()
 
@@ -303,17 +315,17 @@ func TestAINativeEmbeddingsClient_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 
-	_, err = client.Embed(ctx, []string{"test"}, "default")
+	_, err = client.Embed(ctx, []string{"test"}, "bge-m3")
 	assert.Error(t, err) // Should timeout
 }
 
 func TestEmbeddingAPIError_Methods(t *testing.T) {
 	tests := []struct {
-		name                   string
-		err                    *EmbeddingAPIError
-		isAuth                 bool
-		isRateLimit            bool
-		isQuotaExceeded        bool
+		name            string
+		err             *EmbeddingAPIError
+		isAuth          bool
+		isRateLimit     bool
+		isQuotaExceeded bool
 	}{
 		{
 			name: "authentication error",
@@ -370,18 +382,28 @@ func TestAINativeEmbeddingsClient_Close(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// TestAINativeEmbeddingsClient_DefaultModel covers an empty model argument.
+//
+// This test previously asserted the opposite: that an empty model was rewritten
+// to the literal "default" and echoed back as "default". That pinned the bug in
+// place. "default" is not a model name on this API — it is rejected exactly
+// like a nonsense value:
+//
+//	{"detail":"Unknown embedding model 'default'. Known models: [...]"}
+//
+// The correct behaviour is to omit the field so the server chooses, then report
+// whichever model the server actually used.
 func TestAINativeEmbeddingsClient_DefaultModel(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var reqBody embeddingRequest
-		json.NewDecoder(r.Body).Decode(&reqBody)
+	var rawBody map[string]any
 
-		// When empty model is passed, it should default to "default"
-		assert.Equal(t, "default", reqBody.Model)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&rawBody)
 
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{
-			"embeddings": [[0.1, 0.2]],
-			"model": "default",
+			"object": "list",
+			"model": "bge-m3",
+			"data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
 			"usage": {"total_tokens": 3}
 		}`))
 	}))
@@ -397,5 +419,11 @@ func TestAINativeEmbeddingsClient_DefaultModel(t *testing.T) {
 	result, err := client.Embed(ctx, []string{"test"}, "") // Empty model
 
 	require.NoError(t, err)
-	assert.Equal(t, "default", result.Model)
+
+	// The model key must be absent entirely, not sent as "" or "default".
+	_, present := rawBody["model"]
+	assert.False(t, present, `an empty model must be omitted from the payload, not sent as "" or "default"`)
+
+	// The reported model is whatever the server resolved to.
+	assert.Equal(t, "bge-m3", result.Model)
 }

@@ -12,7 +12,9 @@ The AINative Embeddings API provides vector embeddings for text, enabling semant
 - **Cost-effective**: Optimized pricing and quota management
 - **Consistent**: Same API regardless of underlying model
 - **Secure**: Centralized authentication and access control
-- **Normalized vectors**: Always returns normalized vectors for cosine similarity
+- **Unnormalized vectors**: Vectors are returned unnormalized — normalize client-side before
+  using dot product as a cosine similarity (a live `bge-m3` vector measured an L2 norm of ~26.4,
+  not 1.0)
 
 ## Quick Start
 
@@ -39,7 +41,7 @@ func main() {
 
     // Generate embeddings
     ctx := context.Background()
-    result, err := client.Embed(ctx, []string{"Hello, world!"}, "default")
+    result, err := client.Embed(ctx, []string{"Hello, world!"}, "") // "" lets the server choose
     if err != nil {
         log.Fatal(err)
     }
@@ -85,7 +87,8 @@ result, err := client.Embed(ctx context.Context, texts []string, model string) (
 **Parameters**:
 - `ctx`: Context for cancellation and timeouts
 - `texts`: Array of strings to embed (max 100 per request)
-- `model`: Embedding model to use (use "default" for platform default)
+- `model`: Embedding model to use. Pass `""` for the platform default (currently `bge-m3`).
+  Do NOT pass `"default"` — the API rejects it as an unknown model.
 
 **Returns**:
 - `EmbeddingResult`: Contains embeddings, model used, and token count
@@ -113,7 +116,7 @@ texts := []string{
     // ... up to 100 total
 }
 
-result, err := client.Embed(ctx, texts, "default")
+result, err := client.Embed(ctx, texts, "")
 if err != nil {
     log.Fatal(err)
 }
@@ -136,10 +139,10 @@ documents := []string{
     "Database optimization tips",
 }
 
-docResult, _ := client.Embed(ctx, documents, "default")
+docResult, _ := client.Embed(ctx, documents, "")
 
 // Embed query
-queryResult, _ := client.Embed(ctx, []string{"How to learn ML?"}, "default")
+queryResult, _ := client.Embed(ctx, []string{"How to learn ML?"}, "")
 
 // Calculate similarities
 for i, docEmb := range docResult.Embeddings {
@@ -153,7 +156,7 @@ for i, docEmb := range docResult.Embeddings {
 ```go
 // Embed multiple documents
 texts := loadDocuments()
-result, _ := client.Embed(ctx, texts, "default")
+result, _ := client.Embed(ctx, texts, "")
 
 // Use embeddings for clustering (e.g., k-means)
 clusters := performClustering(result.Embeddings)
@@ -166,7 +169,7 @@ clusters := performClustering(result.Embeddings)
 text1 := "The cat sat on the mat"
 text2 := "A feline rested on the rug"
 
-result, _ := client.Embed(ctx, []string{text1, text2}, "default")
+result, _ := client.Embed(ctx, []string{text1, text2}, "")
 
 similarity := cosineSimilarity(result.Embeddings[0], result.Embeddings[1])
 fmt.Printf("Similarity: %.4f\n", similarity)
@@ -201,7 +204,7 @@ if err != nil {
 ### Example Error Handling
 
 ```go
-result, err := client.Embed(ctx, texts, "default")
+result, err := client.Embed(ctx, texts, "")
 if err != nil {
     if apiErr, ok := err.(*embeddings.EmbeddingAPIError); ok {
         switch {
@@ -264,7 +267,10 @@ func cosineSimilarity(a, b []float32) float32 {
 }
 ```
 
-The AINative API returns normalized vectors, so you can also use dot product directly for similarity.
+The AINative API returns **unnormalized** vectors, so you must divide by the vector norms as the
+`cosineSimilarity` helper above does. Using a bare dot product as a similarity score will produce
+values well outside [-1, 1] and rank results incorrectly. Measured live: a single `bge-m3` vector
+had an L2 norm of ~26.4.
 
 ## Best Practices
 
@@ -273,7 +279,8 @@ The AINative API returns normalized vectors, so you can also use dot product dir
 3. **Use appropriate context**: Set reasonable timeouts in context
 4. **Handle errors**: Implement retry logic for transient failures
 5. **Monitor usage**: Track token consumption to manage costs
-6. **Normalize on client side**: Although vectors are normalized, verify before similarity calculations
+6. **Normalize on client side**: Vectors arrive unnormalized — normalize them yourself, or use a
+   cosine similarity that divides by both norms
 
 ## Limits and Quotas
 
@@ -304,7 +311,7 @@ Embeddings can be stored in vector databases for efficient similarity search:
 
 ```go
 // Generate embeddings
-result, _ := client.Embed(ctx, documents, "default")
+result, _ := client.Embed(ctx, documents, "")
 
 // Store in vector database (pseudo-code)
 for i, embedding := range result.Embeddings {
@@ -312,7 +319,7 @@ for i, embedding := range result.Embeddings {
 }
 
 // Query
-queryEmb, _ := client.Embed(ctx, []string{query}, "default")
+queryEmb, _ := client.Embed(ctx, []string{query}, "")
 results := vectorDB.Search(queryEmb.Embeddings[0], topK=10)
 ```
 
@@ -337,11 +344,23 @@ A: The AINative platform provides a unified embeddings API that:
 
 ### Q: What embedding models are available?
 
-A: Use `"default"` as the model parameter. The platform will use the optimal embedding model for your use case. Specific model selection may be added in future updates.
+A: Pass an empty model string to let the platform choose (currently `bge-m3`, 1024 dimensions).
+
+Do **not** pass `"default"` — it is not a model name, and the API rejects it exactly as it rejects a
+nonsense value:
+
+```
+{"detail":"Unknown embedding model 'default'. Known models: ['BAAI/bge-base-en-v1.5',
+ 'BAAI/bge-large-en-v1.5', 'BAAI/bge-small-en-v1.5', 'all-minilm-l6-v2', 'bge-large-en-v1.5',
+ 'bge-m3', 'bge-small-en-v1.5', 'e5-large-v2', 'gte-large-en-v1.5', 'qwen3-embedding-0.6b', ...]"}
+```
+
+To query the current list for yourself, see `GET /api/v1/public/embeddings/models`.
 
 ### Q: Are vectors normalized?
 
-A: Yes, all embeddings are normalized by default. You can use dot product for cosine similarity calculations.
+A: No. Vectors are returned unnormalized, so compute cosine similarity by dividing by both vector
+norms (as the `cosineSimilarity` helper above does) rather than using a bare dot product.
 
 ### Q: What's the embedding dimension?
 
