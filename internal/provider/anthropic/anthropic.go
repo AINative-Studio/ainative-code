@@ -69,9 +69,9 @@ func NewAnthropicProvider(config Config) (*AnthropicProvider, error) {
 	}
 
 	baseProvider := provider.NewBaseProvider(provider.BaseProviderConfig{
-		Name:       "anthropic",
-		HTTPClient: config.HTTPClient,
-		Logger:     config.Logger,
+		Name:        "anthropic",
+		HTTPClient:  config.HTTPClient,
+		Logger:      config.Logger,
 		RetryConfig: provider.DefaultRetryConfig(),
 	})
 
@@ -184,10 +184,10 @@ func (a *AnthropicProvider) buildRequest(ctx context.Context, messages []provide
 
 	// Build request body
 	reqBody := anthropicRequest{
-		Model:       options.Model,
-		Messages:    apiMessages,
-		MaxTokens:   options.MaxTokens,
-		Stream:      stream,
+		Model:     options.Model,
+		Messages:  apiMessages,
+		MaxTokens: options.MaxTokens,
+		Stream:    stream,
 	}
 
 	// Add optional fields
@@ -331,7 +331,25 @@ func (a *AnthropicProvider) streamResponse(ctx context.Context, body io.ReadClos
 
 		// Handle read errors
 		if err != nil {
-			if err != io.EOF {
+			if err == io.EOF {
+				// EOF before a message_stop event means the stream ended
+				// abnormally -- a cancelled context, a dropped connection,
+				// or a server bug. A clean completion always sends
+				// message_stop first and returns via that case below, so
+				// reaching EOF here is never the happy path; report it so
+				// callers can tell "no answer" from "hung forever".
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					eventChan <- provider.Event{
+						Type:  provider.EventTypeError,
+						Error: ctxErr,
+					}
+				} else {
+					eventChan <- provider.Event{
+						Type:  provider.EventTypeError,
+						Error: provider.NewProviderError("anthropic", model, fmt.Errorf("stream ended unexpectedly before message_stop: %w", io.ErrUnexpectedEOF)),
+					}
+				}
+			} else {
 				eventChan <- provider.Event{
 					Type:  provider.EventTypeError,
 					Error: provider.NewProviderError("anthropic", model, err),
