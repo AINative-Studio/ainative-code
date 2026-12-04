@@ -25,7 +25,7 @@ func TestValidator_Validate(t *testing.T) {
 			name: "valid input - all fields present",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"name": {
 						Type:        "string",
 						Description: "Name field",
@@ -47,7 +47,7 @@ func TestValidator_Validate(t *testing.T) {
 			name: "missing required field",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"name": {
 						Type: "string",
 					},
@@ -62,7 +62,7 @@ func TestValidator_Validate(t *testing.T) {
 			name: "extra fields allowed (permissive)",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"name": {
 						Type: "string",
 					},
@@ -79,7 +79,7 @@ func TestValidator_Validate(t *testing.T) {
 			name: "invalid schema type",
 			schema: ToolSchema{
 				Type: "array", // Not "object"
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"name": {
 						Type: "string",
 					},
@@ -94,7 +94,7 @@ func TestValidator_Validate(t *testing.T) {
 			name: "wrong type - string expected, number provided",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"name": {
 						Type: "string",
 					},
@@ -110,7 +110,7 @@ func TestValidator_Validate(t *testing.T) {
 			name: "wrong type - number expected, string provided",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"count": {
 						Type: "number",
 					},
@@ -410,7 +410,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "valid min length",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"password": {
 						Type:      "string",
 						MinLength: intPtr(8),
@@ -427,7 +427,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "invalid min length",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"password": {
 						Type:      "string",
 						MinLength: intPtr(8),
@@ -444,7 +444,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "valid max length",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"username": {
 						Type:      "string",
 						MaxLength: intPtr(20),
@@ -461,7 +461,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "invalid max length",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"username": {
 						Type:      "string",
 						MaxLength: intPtr(10),
@@ -478,7 +478,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "valid pattern match",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"code": {
 						Type:    "string",
 						Pattern: `^[A-Z]{3}\d{3}$`,
@@ -495,7 +495,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "invalid pattern match",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"code": {
 						Type:    "string",
 						Pattern: `^[A-Z]{3}\d{3}$`,
@@ -512,10 +512,10 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "valid enum value",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"status": {
 						Type: "string",
-						Enum: []interface{}{"active", "inactive", "pending"},
+						Enum: []string{"active", "inactive", "pending"},
 					},
 				},
 			},
@@ -529,10 +529,10 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "invalid enum value",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"status": {
 						Type: "string",
-						Enum: []interface{}{"active", "inactive", "pending"},
+						Enum: []string{"active", "inactive", "pending"},
 					},
 				},
 			},
@@ -546,7 +546,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "combined validations - all pass",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"username": {
 						Type:      "string",
 						MinLength: intPtr(3),
@@ -565,7 +565,7 @@ func TestValidator_StringValidations(t *testing.T) {
 			name: "combined validations - pattern fails",
 			schema: ToolSchema{
 				Type: "object",
-				Properties: map[string]PropertySchema{
+				Properties: map[string]PropertyDef{
 					"username": {
 						Type:      "string",
 						MinLength: intPtr(3),
@@ -601,10 +601,10 @@ func TestValidator_ComplexSchemas(t *testing.T) {
 	t.Run("nested required fields", func(t *testing.T) {
 		schema := ToolSchema{
 			Type: "object",
-			Properties: map[string]PropertySchema{
+			Properties: map[string]PropertyDef{
 				"user": {
 					Type: "object",
-					Properties: map[string]PropertySchema{
+					Properties: map[string]PropertyDef{
 						"name": {
 							Type: "string",
 						},
@@ -637,7 +637,7 @@ func TestValidator_ComplexSchemas(t *testing.T) {
 	t.Run("multiple types", func(t *testing.T) {
 		schema := ToolSchema{
 			Type: "object",
-			Properties: map[string]PropertySchema{
+			Properties: map[string]PropertyDef{
 				"name": {
 					Type: "string",
 				},

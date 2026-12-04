@@ -2,7 +2,6 @@ package security
 
 import (
 	"context"
-	"database/sql"
 	"path/filepath"
 	"testing"
 
@@ -11,13 +10,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// strPtr, int64Ptr and float64Ptr mirror the unexported helpers in
+// internal/database's own test package (queries_test.go) -- duplicated
+// here because CreateSessionParams' optional fields are plain pointers,
+// not sql.Null* wrappers, and this package can't import another
+// package's _test.go helpers.
+func strPtr(s string) *string {
+	return &s
+}
+
+func int64Ptr(i int64) *int64 {
+	return &i
+}
+
+func float64Ptr(f float64) *float64 {
+	return &f
+}
+
 // TestSQLInjection_ParameterizedQueries verifies all queries use parameterized statements
 func TestSQLInjection_ParameterizedQueries(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
@@ -28,10 +41,10 @@ func TestSQLInjection_ParameterizedQueries(t *testing.T) {
 		ID:          "test-session-123",
 		Name:        "Test Session",
 		Status:      "active",
-		Model:       "claude-3",
-		Temperature: sql.NullFloat64{Float64: 0.7, Valid: true},
-		MaxTokens:   sql.NullInt64{Int64: 4096, Valid: true},
-		Settings:    sql.NullString{String: "{}", Valid: true},
+		Model:       strPtr("claude-3"),
+		Temperature: float64Ptr(0.7),
+		MaxTokens:   int64Ptr(4096),
+		Settings:    strPtr("{}"),
 	}
 
 	err = db.CreateSession(context.Background(), testSession)
@@ -54,10 +67,10 @@ func TestSQLInjection_ParameterizedQueries(t *testing.T) {
 			// When: Attempting SQL injection through search query
 			ctx := context.Background()
 			sessions, err := db.SearchSessions(ctx, database.SearchSessionsParams{
-				Column1: sql.NullString{String: "%" + injection + "%", Valid: true},
-				Column2: sql.NullString{String: "%" + injection + "%", Valid: true},
-				Limit:   10,
-				Offset:  0,
+				Name:   "%" + injection + "%",
+				ID:     "%" + injection + "%",
+				Limit:  10,
+				Offset: 0,
 			})
 
 			// Then: Should not execute malicious SQL
@@ -79,10 +92,7 @@ func TestSQLInjection_ParameterizedQueries(t *testing.T) {
 // TestSQLInjection_BooleanBlindInjection verifies boolean-based blind injection is prevented
 func TestSQLInjection_BooleanBlindInjection(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
@@ -90,9 +100,9 @@ func TestSQLInjection_BooleanBlindInjection(t *testing.T) {
 
 	// Attempts to use boolean logic to extract data
 	booleanAttempts := []string{
-		"test' AND '1'='1",        // True condition
-		"test' AND '1'='2",        // False condition
-		"test' AND LENGTH(id)>0",  // Length check
+		"test' AND '1'='1",             // True condition
+		"test' AND '1'='2",             // False condition
+		"test' AND LENGTH(id)>0",       // Length check
 		"test' AND SUBSTR(id,1,1)='a'", // Character extraction
 	}
 
@@ -102,10 +112,10 @@ func TestSQLInjection_BooleanBlindInjection(t *testing.T) {
 			// When: Attempting boolean-based blind SQL injection
 			ctx := context.Background()
 			sessions, err := db.SearchSessions(ctx, database.SearchSessionsParams{
-				Column1: sql.NullString{String: injection, Valid: true},
-				Column2: sql.NullString{String: injection, Valid: true},
-				Limit:   10,
-				Offset:  0,
+				Name:   injection,
+				ID:     injection,
+				Limit:  10,
+				Offset: 0,
 			})
 
 			// Then: Results should be consistent regardless of boolean logic
@@ -126,10 +136,7 @@ func TestSQLInjection_BooleanBlindInjection(t *testing.T) {
 // TestSQLInjection_TimeBasedBlindInjection verifies time-based blind injection is prevented
 func TestSQLInjection_TimeBasedBlindInjection(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
@@ -149,10 +156,10 @@ func TestSQLInjection_TimeBasedBlindInjection(t *testing.T) {
 
 			// Measure query time
 			_, err := db.SearchSessions(ctx, database.SearchSessionsParams{
-				Column1: sql.NullString{String: injection, Valid: true},
-				Column2: sql.NullString{String: injection, Valid: true},
-				Limit:   10,
-				Offset:  0,
+				Name:   injection,
+				ID:     injection,
+				Limit:  10,
+				Offset: 0,
 			})
 
 			// Then: Query should complete quickly (not sleep for 5 seconds)
@@ -165,10 +172,7 @@ func TestSQLInjection_TimeBasedBlindInjection(t *testing.T) {
 // TestSQLInjection_UnionBasedInjection verifies UNION-based injection is prevented
 func TestSQLInjection_UnionBasedInjection(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
@@ -179,8 +183,8 @@ func TestSQLInjection_UnionBasedInjection(t *testing.T) {
 		ID:       "test-123",
 		Name:     "Test",
 		Status:   "active",
-		Model:    "claude-3",
-		Settings: sql.NullString{String: "{}", Valid: true},
+		Model:    strPtr("claude-3"),
+		Settings: strPtr("{}"),
 	}
 	err = db.CreateSession(context.Background(), testSession)
 	require.NoError(t, err)
@@ -197,10 +201,10 @@ func TestSQLInjection_UnionBasedInjection(t *testing.T) {
 			// When: Attempting UNION-based SQL injection
 			ctx := context.Background()
 			sessions, err := db.SearchSessions(ctx, database.SearchSessionsParams{
-				Column1: sql.NullString{String: injection, Valid: true},
-				Column2: sql.NullString{String: injection, Valid: true},
-				Limit:   10,
-				Offset:  0,
+				Name:   injection,
+				ID:     injection,
+				Limit:  10,
+				Offset: 0,
 			})
 
 			// Then: Should not return extra rows from UNION
@@ -213,10 +217,7 @@ func TestSQLInjection_UnionBasedInjection(t *testing.T) {
 // TestSQLInjection_SecondOrderInjection verifies second-order injection is prevented
 func TestSQLInjection_SecondOrderInjection(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
@@ -231,8 +232,8 @@ func TestSQLInjection_SecondOrderInjection(t *testing.T) {
 		ID:       "test-second-order",
 		Name:     maliciousName, // Malicious input stored
 		Status:   "active",
-		Model:    "claude-3",
-		Settings: sql.NullString{String: "{}", Valid: true},
+		Model:    strPtr("claude-3"),
+		Settings: strPtr("{}"),
 	}
 	err = db.CreateSession(ctx, testSession)
 	require.NoError(t, err)
@@ -244,10 +245,10 @@ func TestSQLInjection_SecondOrderInjection(t *testing.T) {
 
 	// Search using the retrieved malicious value
 	sessions, err := db.SearchSessions(ctx, database.SearchSessionsParams{
-		Column1: sql.NullString{String: "%" + session.Name + "%", Valid: true},
-		Column2: sql.NullString{String: "%" + session.Name + "%", Valid: true},
-		Limit:   10,
-		Offset:  0,
+		Name:   "%" + session.Name + "%",
+		ID:     "%" + session.Name + "%",
+		Limit:  10,
+		Offset: 0,
 	})
 
 	// The malicious input should be treated as literal data
@@ -263,23 +264,23 @@ func TestSQLInjection_SecondOrderInjection(t *testing.T) {
 // TestSQLInjection_LikeClauseInjection verifies LIKE clause injection is prevented
 func TestSQLInjection_LikeClauseInjection(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
 	defer db.Close()
 
-	// Create test sessions
-	for i := 1; i <= 3; i++ {
+	// Create test sessions named "Session A", "Session B", "Session C".
+	// rune('A'+i) for i starting at 1 produces B/C/D, never A, which the
+	// "Session A" -> 1 match case below silently never exercised before
+	// this file could even compile -- starting at 0 is the actual intent.
+	for i := 0; i < 3; i++ {
 		session := database.CreateSessionParams{
 			ID:       string(rune('A' + i)),
 			Name:     "Session " + string(rune('A'+i)),
 			Status:   "active",
-			Model:    "claude-3",
-			Settings: sql.NullString{String: "{}", Valid: true},
+			Model:    strPtr("claude-3"),
+			Settings: strPtr("{}"),
 		}
 		err = db.CreateSession(context.Background(), session)
 		require.NoError(t, err)
@@ -290,11 +291,11 @@ func TestSQLInjection_LikeClauseInjection(t *testing.T) {
 		input    string
 		expected int
 	}{
-		{"%", 3},           // Should match all 3 sessions
-		{"Session A", 1},   // Should match 1
-		{"Session %", 3},   // Should match all
-		{"Session _", 3},   // Should match all (single char wildcard)
-		{"[!@#$]", 0},      // Special chars should be literal
+		{"%", 3},            // Should match all 3 sessions
+		{"Session A", 1},    // Should match 1
+		{"Session %", 3},    // Should match all
+		{"Session _", 3},    // Should match all (single char wildcard)
+		{"[!@#$]", 0},       // Special chars should be literal
 		{"%' OR '1'='1", 0}, // SQL injection should fail
 	}
 
@@ -303,10 +304,10 @@ func TestSQLInjection_LikeClauseInjection(t *testing.T) {
 			// When: Searching with LIKE patterns
 			ctx := context.Background()
 			sessions, err := db.SearchSessions(ctx, database.SearchSessionsParams{
-				Column1: sql.NullString{String: tc.input, Valid: true},
-				Column2: sql.NullString{String: tc.input, Valid: true},
-				Limit:   10,
-				Offset:  0,
+				Name:   tc.input,
+				ID:     tc.input,
+				Limit:  10,
+				Offset: 0,
 			})
 
 			// Then: Should safely handle wildcards
@@ -346,10 +347,7 @@ func TestSQLInjection_NoStringConcatenation(t *testing.T) {
 // TestSQLInjection_TransactionSafety verifies transactions don't leak via injection
 func TestSQLInjection_TransactionSafety(t *testing.T) {
 	// Given: A database connection
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(t.TempDir(), "test.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(t.TempDir(), "test.db"))
 
 	db, err := database.Initialize(config)
 	require.NoError(t, err)
@@ -365,8 +363,8 @@ func TestSQLInjection_TransactionSafety(t *testing.T) {
 			ID:       maliciousID,
 			Name:     "Test",
 			Status:   "active",
-			Model:    "claude-3",
-			Settings: sql.NullString{String: "{}", Valid: true},
+			Model:    strPtr("claude-3"),
+			Settings: strPtr("{}"),
 		}
 
 		return qtx.CreateSession(ctx, session)
@@ -383,10 +381,7 @@ func TestSQLInjection_TransactionSafety(t *testing.T) {
 
 // BenchmarkSQLInjectionPrevention measures performance of parameterized queries
 func BenchmarkSQLInjectionPrevention(b *testing.B) {
-	config := &database.ConnectionConfig{
-		Driver: "sqlite3",
-		DSN:    filepath.Join(b.TempDir(), "bench.db"),
-	}
+	config := database.DefaultConfig(filepath.Join(b.TempDir(), "bench.db"))
 
 	db, err := database.Initialize(config)
 	if err != nil {
@@ -399,18 +394,18 @@ func BenchmarkSQLInjectionPrevention(b *testing.B) {
 		ID:       "bench-session",
 		Name:     "Benchmark",
 		Status:   "active",
-		Model:    "claude-3",
-		Settings: sql.NullString{String: "{}", Valid: true},
+		Model:    strPtr("claude-3"),
+		Settings: strPtr("{}"),
 	}
 	db.CreateSession(context.Background(), session)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = db.SearchSessions(context.Background(), database.SearchSessionsParams{
-			Column1: sql.NullString{String: "%Benchmark%", Valid: true},
-			Column2: sql.NullString{String: "%Benchmark%", Valid: true},
-			Limit:   10,
-			Offset:  0,
+			Name:   "%Benchmark%",
+			ID:     "%Benchmark%",
+			Limit:  10,
+			Offset: 0,
 		})
 	}
 }

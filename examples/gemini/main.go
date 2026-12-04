@@ -28,7 +28,8 @@ func main() {
 	}
 	defer geminiprovider.Close()
 
-	fmt.Println("=== Gemini Provider Examples ===\n")
+	fmt.Println("=== Gemini Provider Examples ===")
+	fmt.Println()
 
 	// Example 1: Simple chat
 	example1SimplChat(geminiprovider)
@@ -98,7 +99,8 @@ func example2StreamingChat(p *gemini.GeminiProvider) {
 		case provider.EventTypeContentDelta:
 			fmt.Print(event.Content)
 		case provider.EventTypeContentEnd:
-			fmt.Println("\n")
+			fmt.Println()
+			fmt.Println()
 		case provider.EventTypeError:
 			log.Printf("Stream error: %v\n", event.Error)
 		}

@@ -54,6 +54,13 @@ type PropertyDef struct {
 	MinLength   *int        `json:"minLength,omitempty"`
 	MaxLength   *int        `json:"maxLength,omitempty"`
 	Pattern     string      `json:"pattern,omitempty"`
+	// Properties and Required describe a nested object's own schema, for a
+	// PropertyDef whose Type is "object". Validator.Validate does not yet
+	// recurse into these -- it only checks that the value is a
+	// map[string]interface{} -- so setting them documents the intended
+	// shape without currently being enforced.
+	Properties map[string]PropertyDef `json:"properties,omitempty"`
+	Required   []string               `json:"required,omitempty"`
 }
 
 // Result represents the result of a tool execution.
