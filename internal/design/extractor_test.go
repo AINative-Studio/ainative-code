@@ -574,10 +574,10 @@ func TestSCSSParser_InferTokenType(t *testing.T) {
 	parser := NewSCSSParser()
 
 	tests := []struct {
-		name      string
-		varName   string
-		value     string
-		wantType  TokenType
+		name     string
+		varName  string
+		value    string
+		wantType TokenType
 	}{
 		{"color by name", "primary-color", "#3490dc", TokenTypeColor},
 		{"color by value", "brand", "#ff6347", TokenTypeColor},
@@ -672,6 +672,52 @@ func TestLESSParser_ExtractTokensFromProperties(t *testing.T) {
 		}
 		if tokens[0].Type != TokenTypeTypography {
 			t.Errorf("expected token type 'typography', got '%s'", tokens[0].Type)
+		}
+	})
+
+	t.Run("extracts spacing from CSS properties", func(t *testing.T) {
+		tokens := parser.extractTokensFromProperty("padding", "1rem", 1)
+		if len(tokens) != 1 {
+			t.Errorf("expected 1 token, got %d", len(tokens))
+		}
+		if tokens[0].Type != TokenTypeSpacing {
+			t.Errorf("expected token type 'spacing', got '%s'", tokens[0].Type)
+		}
+		if tokens[0].Category != "spacing" {
+			t.Errorf("expected category 'spacing', got '%s'", tokens[0].Category)
+		}
+	})
+
+	t.Run("extracts shadow from CSS properties", func(t *testing.T) {
+		tokens := parser.extractTokensFromProperty("box-shadow", "0 2px 4px rgba(0,0,0,0.1)", 1)
+		if len(tokens) != 1 {
+			t.Errorf("expected 1 token, got %d", len(tokens))
+		}
+		if tokens[0].Type != TokenTypeShadow {
+			t.Errorf("expected token type 'shadow', got '%s'", tokens[0].Type)
+		}
+		if tokens[0].Category != "shadow" {
+			t.Errorf("expected category 'shadow', got '%s'", tokens[0].Category)
+		}
+	})
+
+	t.Run("extracts border-radius from CSS properties", func(t *testing.T) {
+		tokens := parser.extractTokensFromProperty("border-radius", "0.5rem", 1)
+		if len(tokens) != 1 {
+			t.Errorf("expected 1 token, got %d", len(tokens))
+		}
+		if tokens[0].Type != TokenTypeBorderRadius {
+			t.Errorf("expected token type 'border-radius', got '%s'", tokens[0].Type)
+		}
+		if tokens[0].Category != "border-radius" {
+			t.Errorf("expected category 'border-radius', got '%s'", tokens[0].Category)
+		}
+	})
+
+	t.Run("skips variable references", func(t *testing.T) {
+		tokens := parser.extractTokensFromProperty("padding", "@spacing-md", 1)
+		if len(tokens) != 0 {
+			t.Errorf("expected 0 tokens for a variable reference, got %d", len(tokens))
 		}
 	})
 }

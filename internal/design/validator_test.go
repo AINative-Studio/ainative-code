@@ -93,6 +93,34 @@ func TestValidateSizing(t *testing.T) {
 	}
 }
 
+func TestValidateShadow(t *testing.T) {
+	validator := NewValidator()
+
+	tests := []struct {
+		name        string
+		value       string
+		expectValid bool
+	}{
+		{"none", "none", true},
+		{"valid px shadow", "0px 2px 4px rgba(0,0,0,0.1)", true},
+		{"valid rem shadow", "0 0.125rem 0.25rem rgba(0,0,0,0.1)", true},
+		{"valid em shadow with spread", "0em 2em 4em 1em rgba(0,0,0,0.1)", true},
+		{"invalid - no recognized unit", "0 2 4", false},
+		{"invalid - empty", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validator.validateShadow(tt.value)
+			isValid := err == nil
+
+			if isValid != tt.expectValid {
+				t.Errorf("validateShadow(%q) = %v, want valid=%v (error: %v)", tt.value, isValid, tt.expectValid, err)
+			}
+		})
+	}
+}
+
 func TestValidateFontWeight(t *testing.T) {
 	validator := NewValidator()
 
@@ -470,8 +498,8 @@ func TestValidateBatch(t *testing.T) {
 			expectError: 2,
 		},
 		{
-			name: "empty batch",
-			tokens: []*Token{},
+			name:        "empty batch",
+			tokens:      []*Token{},
 			expectValid: true,
 			expectError: 0,
 		},
