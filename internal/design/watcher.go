@@ -7,19 +7,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/AINative-studio/ainative-code/internal/logger"
+	"github.com/fsnotify/fsnotify"
 )
 
 // Watcher monitors file system changes and triggers synchronization.
 type Watcher struct {
-	syncer     *Syncer
-	fsWatcher  *fsnotify.Watcher
-	config     WatchConfig
-	mu         sync.Mutex
-	stopChan   chan struct{}
-	syncQueue  chan WatchEvent
-	isRunning  bool
+	syncer    *Syncer
+	fsWatcher *fsnotify.Watcher
+	config    WatchConfig
+	mu        sync.Mutex
+	stopChan  chan struct{}
+	syncQueue chan WatchEvent
+	isRunning bool
 }
 
 // WatchConfig configures the file watcher.
@@ -94,10 +94,13 @@ func (w *Watcher) Start(ctx context.Context) error {
 		logger.InfoEvent().Str("path", absPath).Msg("Watching path for changes")
 	}
 
-	// Perform initial sync if configured
+	// Perform initial sync if configured. Uses the retry-wrapped sync, same
+	// as processSyncQueue's debounced path -- a transient failure on the
+	// very first sync shouldn't skip the retry policy the rest of the
+	// watcher already honors.
 	if w.config.SyncOnStart {
 		logger.InfoEvent().Msg("Performing initial sync")
-		if _, err := w.performSync(ctx); err != nil {
+		if _, err := w.performSyncWithRetry(ctx); err != nil {
 			logger.WarnEvent().Err(err).Msg("Initial sync failed")
 		}
 	}

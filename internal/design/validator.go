@@ -3,6 +3,7 @@ package design
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -43,42 +44,42 @@ type ValidationResult struct {
 
 // Validator provides design token validation functionality.
 type Validator struct {
-	colorRegex       *regexp.Regexp
-	hexColorRegex    *regexp.Regexp
-	rgbColorRegex    *regexp.Regexp
-	rgbaColorRegex   *regexp.Regexp
-	hslColorRegex    *regexp.Regexp
-	hslaColorRegex   *regexp.Regexp
-	shadowRegex      *regexp.Regexp
-	sizingRegex      *regexp.Regexp
-	validTokenTypes  map[string]bool
+	colorRegex      *regexp.Regexp
+	hexColorRegex   *regexp.Regexp
+	rgbColorRegex   *regexp.Regexp
+	rgbaColorRegex  *regexp.Regexp
+	hslColorRegex   *regexp.Regexp
+	hslaColorRegex  *regexp.Regexp
+	shadowRegex     *regexp.Regexp
+	sizingRegex     *regexp.Regexp
+	validTokenTypes map[string]bool
 }
 
 // NewValidator creates a new token validator.
 func NewValidator() *Validator {
 	return &Validator{
 		hexColorRegex:  regexp.MustCompile(`^#([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$`),
-		rgbColorRegex:  regexp.MustCompile(`^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$`),
-		rgbaColorRegex: regexp.MustCompile(`^rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*[0-9.]+\s*\)$`),
+		rgbColorRegex:  regexp.MustCompile(`^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$`),
+		rgbaColorRegex: regexp.MustCompile(`^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*[0-9.]+\s*\)$`),
 		hslColorRegex:  regexp.MustCompile(`^hsl\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*\)$`),
 		hslaColorRegex: regexp.MustCompile(`^hsla\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*,\s*[0-9.]+\s*\)$`),
 		shadowRegex:    regexp.MustCompile(`^(-?\d+\.?\d*(px|rem|em)?)\s+(-?\d+\.?\d*(px|rem|em)?)\s+(-?\d+\.?\d*(px|rem|em)?)\s+((-?\d+\.?\d*(px|rem|em)?)\s+)?`),
 		sizingRegex:    regexp.MustCompile(`^-?\d+\.?\d*(px|rem|em|%|vh|vw|vmin|vmax)$`),
 		validTokenTypes: map[string]bool{
-			"color":         true,
-			"typography":    true,
-			"spacing":       true,
-			"shadow":        true,
-			"border-radius": true,
-			"font-family":   true,
-			"font-size":     true,
-			"font-weight":   true,
-			"line-height":   true,
+			"color":          true,
+			"typography":     true,
+			"spacing":        true,
+			"shadow":         true,
+			"border-radius":  true,
+			"font-family":    true,
+			"font-size":      true,
+			"font-weight":    true,
+			"line-height":    true,
 			"letter-spacing": true,
-			"duration":      true,
-			"easing":        true,
-			"z-index":       true,
-			"opacity":       true,
+			"duration":       true,
+			"easing":         true,
+			"z-index":        true,
+			"opacity":        true,
 		},
 	}
 }
@@ -217,6 +218,18 @@ func (v *Validator) validateTokenValue(tokenType string, value string) error {
 	}
 }
 
+// rgbChannelsInRange reports whether each of the three given decimal strings
+// parses to an integer in [0, 255], the valid range for an RGB channel.
+func rgbChannelsInRange(channels ...string) bool {
+	for _, c := range channels {
+		n, err := strconv.Atoi(c)
+		if err != nil || n < 0 || n > 255 {
+			return false
+		}
+	}
+	return true
+}
+
 // validateColor validates color values (hex, rgb, rgba, hsl, hsla, named colors).
 func (v *Validator) validateColor(value string) error {
 	value = strings.TrimSpace(value)
@@ -226,9 +239,20 @@ func (v *Validator) validateColor(value string) error {
 		return nil
 	}
 
-	// Check for rgb/rgba colors
-	if v.rgbColorRegex.MatchString(value) || v.rgbaColorRegex.MatchString(value) {
-		return nil
+	// Check for rgb/rgba colors. The regex only verifies 1-3 digit groups,
+	// so "rgb(256, 255, 255)" matches syntactically; each channel still
+	// needs its own 0-255 range check.
+	if m := v.rgbColorRegex.FindStringSubmatch(value); m != nil {
+		if rgbChannelsInRange(m[1], m[2], m[3]) {
+			return nil
+		}
+		return fmt.Errorf("invalid color format: %s (rgb channel values must be 0-255)", value)
+	}
+	if m := v.rgbaColorRegex.FindStringSubmatch(value); m != nil {
+		if rgbChannelsInRange(m[1], m[2], m[3]) {
+			return nil
+		}
+		return fmt.Errorf("invalid color format: %s (rgb channel values must be 0-255)", value)
 	}
 
 	// Check for hsl/hsla colors
